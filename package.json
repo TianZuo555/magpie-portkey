@@ -1,7 +1,7 @@
 {
   "name": "magpie-portkey",
   "version": "1.0.0",
-  "description": "Portkey AWS Bedrock provider for Magpie and pi, with tools, vision, reasoning and prompt caching.",
+  "description": "Portkey provider for Magpie and pi: AWS Bedrock and native Vertex Gemini, with tools, vision, reasoning and prompt caching.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/TianZuo555/magpie-portkey.git"
@@ -22,10 +22,13 @@
     "provider",
     "magpie",
     "portkey",
-    "bedrock"
+    "bedrock",
+    "vertex",
+    "gemini"
   ],
   "files": [
     "index.ts",
+    "vertex.ts",
     "config.json",
     "models.json",
     "README.md",
@@ -50,8 +53,9 @@
     ]
   },
   "dependencies": {
-    "@ai-sdk/amazon-bedrock": "5.0.57",
-    "ai": "7.0.66"
+    "@ai-sdk/amazon-bedrock": "5.0.154",
+    "@ai-sdk/google-vertex": "5.0.154",
+    "ai": "7.1.0"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",

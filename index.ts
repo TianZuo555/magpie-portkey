@@ -32,6 +32,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createVertexStream, type VertexConfig } from "./vertex.ts";
 
 const PROVIDER_ID = "portkey-aws";
 const API_ID = "portkey-aws-ai-sdk" as Api;
@@ -53,12 +54,11 @@ const BEDROCK_CACHE_POINT = {
 interface ModelConfig {
   id: string;
   name?: string;
-  // The gateway can serve several providers. A model on another provider names
-  // its own route, wire protocol and endpoint. Omitted fields use the gateway
+  // The gateway can serve several providers, and a model on another provider
+  // names its own route and wire protocol. Omitted fields use the gateway
   // config, so the Bedrock models stay unchanged.
   provider?: string;
-  api?: Api;
-  baseUrl?: string;
+  protocol?: "bedrock" | "vertex-gemini";
   reasoning?: boolean;
   thinkingLevelMap?: Model<Api>["thinkingLevelMap"];
   input?: Array<"text" | "image">;
@@ -78,6 +78,9 @@ interface PortkeyConfig {
   provider?: string;
   configId?: string;
   headers: Record<string, string>;
+  // The saved Vertex provider's project and region. The Vertex path carries
+  // both, so a model on that route cannot be reached without them.
+  vertex?: VertexConfig;
   models: ModelConfig[];
 }
 
@@ -96,7 +99,16 @@ function readModels(value: unknown, configPath: string): ModelConfig[] {
     if (typeof entry === "string" && entry.length > 0) return { id: entry };
     if (entry && typeof entry === "object" && !Array.isArray(entry)) {
       const model = entry as ModelConfig;
-      if (typeof model.id === "string" && model.id.length > 0) return model;
+      if (typeof model.id !== "string" || model.id.length === 0) {
+        throw new Error(`${configPath}: models[${index}] must be a model ID or an object with an id`);
+      }
+      if (model.provider !== undefined && typeof model.provider !== "string") {
+        throw new Error(`${configPath}: models[${index}].provider must be a string`);
+      }
+      if (model.protocol !== undefined && model.protocol !== "bedrock" && model.protocol !== "vertex-gemini") {
+        throw new Error(`${configPath}: models[${index}].protocol must be bedrock or vertex-gemini`);
+      }
+      return model;
     }
     throw new Error(`${configPath}: models[${index}] must be a model ID or an object with an id`);
   });
@@ -160,12 +172,28 @@ export function readConfig(configPath = CONFIG_PATH, modelsPath = MODELS_PATH): 
   if (raw.provider) headers["x-portkey-provider"] = raw.provider;
   if (raw.configId) headers["x-portkey-config"] = raw.configId;
 
+  let vertex: VertexConfig | undefined;
+  if (raw.vertex !== undefined) {
+    if (!raw.vertex || typeof raw.vertex !== "object" || Array.isArray(raw.vertex)) {
+      throw new Error(`${configPath}: vertex must be an object with project and location`);
+    }
+    const { project, location } = raw.vertex as Record<string, unknown>;
+    if (typeof project !== "string" || project.length === 0) {
+      throw new Error(`${configPath}: vertex.project must be a non-empty string`);
+    }
+    if (typeof location !== "string" || location.length === 0) {
+      throw new Error(`${configPath}: vertex.location must be a non-empty string`);
+    }
+    vertex = { project, location };
+  }
+
   return {
     baseUrl: raw.baseUrl,
     apiKeyEnv,
     provider: raw.provider,
     configId: raw.configId,
     headers,
+    vertex,
     models: readModels(readJsonFile(modelsPath), modelsPath),
   };
 }
@@ -690,13 +718,14 @@ export default function portkeyAwsExtension(pi: ExtensionAPI): void {
   // headers, so a provider-wide route would override the route of a model that
   // names another provider.
   const { "x-portkey-provider": configuredProvider, ...baseHeaders } = config.headers;
+  const vertexModels = new Set(
+    config.models.filter((model) => model.protocol === "vertex-gemini").map((model) => model.id),
+  );
   const models = config.models.map((model) => {
     const provider = model.provider ?? configuredProvider;
     return {
       id: model.id,
       name: model.name || `${model.id} (Portkey via AI SDK)`,
-      ...(model.api ? { api: model.api } : {}),
-      ...(model.baseUrl ? { baseUrl: model.baseUrl } : {}),
       reasoning: model.reasoning ?? true,
       thinkingLevelMap: model.thinkingLevelMap,
       input: model.input ?? (["text", "image"] as Array<"text" | "image">),
@@ -715,6 +744,9 @@ export default function portkeyAwsExtension(pi: ExtensionAPI): void {
     };
   });
 
+  const bedrockStream = createPortkeyStream(baseHeaders);
+  const vertexStream = createVertexStream({ baseUrl: config.baseUrl, vertex: config.vertex, headers: baseHeaders });
+
   pi.registerProvider(PROVIDER_ID, {
     name: "Portkey Bedrock (Vercel AI SDK)",
     baseUrl: config.baseUrl,
@@ -722,6 +754,9 @@ export default function portkeyAwsExtension(pi: ExtensionAPI): void {
     api: API_ID,
     headers: baseHeaders,
     models,
-    streamSimple: createPortkeyStream(baseHeaders),
+    streamSimple: (model, context, options) =>
+      vertexModels.has(model.id)
+        ? vertexStream(model, context, options)
+        : bedrockStream(model, context, options),
   });
 }

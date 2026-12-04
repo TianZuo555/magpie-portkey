@@ -193,6 +193,16 @@ test("configuration matches pi's catalog and rejects embedded secrets", () => {
     assert.throws(() => readConfig(path, models), /secret/);
     writeFileSync(path, JSON.stringify({ baseUrl: "https://example.com", apiKeyEnv: "BAD-NAME" }));
     assert.throws(() => readConfig(path, models), /environment variable/);
+    writeFileSync(path, JSON.stringify({ baseUrl: "https://example.com", vertex: { project: "p", location: "global" } }));
+    assert.deepEqual(readConfig(path, models).vertex, { project: "p", location: "global" });
+    writeFileSync(path, JSON.stringify({ baseUrl: "https://example.com", vertex: { project: "" } }));
+    assert.throws(() => readConfig(path, models), /vertex\.project/);
+    writeFileSync(path, JSON.stringify({ baseUrl: "https://example.com", vertex: "global" }));
+    assert.throws(() => readConfig(path, models), /vertex must be an object/);
+    writeFileSync(path, JSON.stringify({ baseUrl: "https://example.com" }));
+    writeFileSync(models, JSON.stringify([{ id: "m", protocol: "openai" }]));
+    assert.throws(() => readConfig(path, models), /protocol must be bedrock or vertex-gemini/);
+    writeFileSync(models, '["model-1"]');
   } finally { rmSync(temp, { recursive: true }); }
   let registered: any;
   plugin({ registerProvider: (id: string, options: unknown) => { registered = { id, options }; } } as any);
@@ -205,8 +215,7 @@ test("configuration matches pi's catalog and rejects embedded secrets", () => {
   assert.equal(bedrockModel.headers["x-portkey-provider"], config.provider);
   assert.equal(bedrockModel.maxTokens, 128000);
   const neon = registered.options.models.find((m: any) => m.id === "@dsvertex/gemini-4-neon");
-  assert.equal(neon.api, "openai-completions");
-  assert.equal(neon.baseUrl, undefined);
+  assert.equal(neon.api, undefined);
   assert.equal(neon.headers["x-portkey-provider"], "@dsvertex");
   assert.equal(neon.headers["x-portkey-debug"], "false");
 });

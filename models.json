@@ -161,7 +161,7 @@
     "id": "@dsvertex/gemini-4-neon",
     "name": "Gemini 4 Neon (Portkey)",
     "provider": "@dsvertex",
-    "api": "openai-completions",
+    "protocol": "vertex-gemini",
     "reasoning": true,
     "thinkingLevelMap": {
       "off": null,
