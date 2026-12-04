@@ -16,6 +16,7 @@ import {
 } from "ai";
 import {
   calculateCost,
+  clampThinkingLevel,
   createAssistantMessageEventStream,
   getCurrentSystemPrompt,
   getCurrentTools,
@@ -48,7 +49,6 @@ export interface VertexConfig {
 }
 
 export interface VertexStreamConfig {
-  baseUrl: string;
   vertex: VertexConfig | undefined;
   headers: Record<string, string>;
 }
@@ -72,13 +72,10 @@ function vertexModelId(id: string): string {
   return id.replace(/^@[^/]+\//, "");
 }
 
-function stringHeaders(headers: Record<string, string | null> | undefined): Record<string, string> {
-  if (!headers) return {};
-  const kept: Record<string, string> = {};
-  for (const [key, value] of Object.entries(headers)) {
-    if (value !== null) kept[key] = value;
+function applyHeaders(headers: Headers, values: Record<string, string | null> | undefined): void {
+  for (const [name, value] of Object.entries(values ?? {})) {
+    if (value !== null) headers.set(name, value);
   }
-  return kept;
 }
 
 // Gemini signs a part with base64 bytes and validates it when the turn is
@@ -211,8 +208,8 @@ function convertTools(tools: Tool[] | undefined): ToolSet | undefined {
   return converted;
 }
 
-type VertexReasoning = "none" | "minimal" | "low" | "medium" | "high" | "xhigh";
-const THINKING_LEVELS = new Set(["minimal", "low", "medium", "high", "xhigh"]);
+type VertexReasoning = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+const THINKING_LEVELS: ReadonlySet<string> = new Set(["minimal", "low", "medium", "high", "xhigh", "max"]);
 
 // Gemini 3 and later take a thinking level, 2.5 takes a token budget; the SDK
 // picks from the model id. Asked-for thinking is shown as summaries, so the
@@ -222,15 +219,15 @@ function vertexReasoning(model: Model<Api>, level: SimpleStreamOptions["reasonin
   providerOptions?: { [VERTEX_OPTIONS]: { thinkingConfig: { includeThoughts: boolean } } };
 } {
   if (!model.reasoning) return {};
-  const mapped = level ? model.thinkingLevelMap?.[level] : undefined;
-  if (level && mapped === null) return { reasoning: "none" };
-  const asked = typeof mapped === "string" ? mapped : level;
-  // "max" is not a Gemini level; xhigh is the closest one it has.
-  const effort = asked === "max" ? "xhigh" : asked;
-  if (!effort || effort === "off" || !THINKING_LEVELS.has(effort)) return { reasoning: "none" };
+  const clamped = clampThinkingLevel(model, level ?? "off");
+  if (clamped === "off") return { reasoning: "none" };
+  const effort = (model.thinkingLevelMap?.[clamped] ?? clamped).toLowerCase() as VertexReasoning;
+  if (!THINKING_LEVELS.has(effort)) return { reasoning: "none" };
   return {
-    reasoning: effort as VertexReasoning,
-    providerOptions: { [VERTEX_OPTIONS]: { thinkingConfig: { includeThoughts: true } } },
+    reasoning: effort,
+    ...(level
+      ? { providerOptions: { [VERTEX_OPTIONS]: { thinkingConfig: { includeThoughts: true } } } }
+      : {}),
   };
 }
 
@@ -388,15 +385,14 @@ function streamVertex(
       const signal = options?.timeoutMs
         ? AbortSignal.any([...(options.signal ? [options.signal] : []), AbortSignal.timeout(options.timeoutMs)])
         : options?.signal;
-      const headers = {
-        ...configured.headers,
-        ...stringHeaders(options?.headers),
-        ...stringHeaders(model.headers),
-        "x-portkey-api-key": portkeyApiKey,
-      };
-
       const fetchThroughPortkey = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
         const sent = new Headers(init?.headers);
+        applyHeaders(sent, configured.headers);
+        applyHeaders(sent, model.headers);
+        const route = sent.get("x-portkey-provider");
+        applyHeaders(sent, options?.headers);
+        if (route !== null) sent.set("x-portkey-provider", route);
+        sent.set("x-portkey-api-key", portkeyApiKey);
         for (const name of DROPPED_HEADERS) sent.delete(name);
         let request = { ...init, headers: sent };
         if (options?.onPayload && typeof request.body === "string") {
@@ -414,8 +410,7 @@ function streamVertex(
 
       const vertex = createVertex({
         apiKey: PLACEHOLDER_KEY,
-        baseURL: vertexBaseUrl(configured.baseUrl, project, location),
-        headers,
+        baseURL: vertexBaseUrl(model.baseUrl, project, location),
         fetch: fetchThroughPortkey,
       });
       const systemPrompt = getCurrentSystemPrompt(context.messages);
@@ -430,7 +425,6 @@ function streamVertex(
         providerOptions: thinking.providerOptions,
         temperature: options?.temperature,
         toolChoice: options?.toolChoice,
-        headers: Object.fromEntries(Object.entries(options?.headers ?? {}).filter((entry): entry is [string, string] => entry[1] !== null)),
         includeRawChunks: !!options?.onProviderStreamEvent,
         abortSignal: signal,
         maxRetries: 0,

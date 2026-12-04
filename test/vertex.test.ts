@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeContext, type Api, type AssistantMessage, type Context, type Model } from "@earendil-works/pi-ai";
+import { normalizeContext, type Api, type AssistantMessage, type Context, type Model, type SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { createVertexStream, vertexBaseUrl } from "../vertex.ts";
 
 // Vertex's streamGenerateContent?alt=sse replies, as Google sends them.
@@ -56,19 +56,19 @@ const context: Context = {
   tools: [{ name: "lookup", description: "Look up a value", parameters: { type: "object", properties: { q: { type: "string" } } } }],
 };
 const config = {
-  baseUrl: "https://gateway.example/v1",
   vertex: { project: "my-proj", location: "global" },
   headers: { "x-portkey-debug": "false" },
 };
 const STREAM_URL =
   "https://gateway.example/v1/v1beta1/projects/my-proj/locations/global/publishers/google/models/gemini-4-neon:streamGenerateContent?alt=sse";
 
-async function ask(chunks = textChunks(), ctx = context) {
+async function ask(chunks = textChunks(), ctx = context, options?: SimpleStreamOptions) {
   const captured: { url?: string; init?: RequestInit; body?: any } = {};
   const stream = createVertexStream(config)(model, normalizeContext(ctx), {
     apiKey: "test-key",
     reasoning: "high",
     temperature: 0.2,
+    ...options,
     fetch: async (url, init) => {
       captured.url = String(url);
       captured.init = init;
@@ -104,6 +104,30 @@ test("Vertex request: passthrough path, Portkey-only headers, thinking and usage
     input: 8, output: 9, reasoning: 2, cacheRead: 3, cacheWrite: 0, totalTokens: 20, cost: undefined,
   });
   assert.ok(Math.abs(message.usage.cost.total - (8 * 3 + 9 * 15 + 3 * 0.15) / 1_000_000) < 1e-12);
+});
+
+test("request headers preserve the model route and account key regardless of case", async () => {
+  const { captured, message } = await ask(textChunks(), context, {
+    headers: {
+      "X-Portkey-Provider": "@wrong-route",
+      "X-Portkey-Api-Key": "wrong-key",
+      "X-Portkey-Debug": null,
+      Authorization: "Bearer wrong-token",
+    },
+  });
+  assert.equal(message.stopReason, "stop", message.errorMessage ?? "");
+  const headers = new Headers(captured.init?.headers);
+  assert.equal(headers.get("x-portkey-provider"), "@dsvertex");
+  assert.equal(headers.get("x-portkey-api-key"), "test-key");
+  assert.equal(headers.get("x-portkey-debug"), "false");
+  assert.equal(headers.get("authorization"), null);
+});
+
+test("Neon uses its lowest supported effort by default and clamps max to xhigh", async () => {
+  const defaultEffort = await ask(textChunks(), context, { reasoning: undefined });
+  assert.deepEqual(defaultEffort.captured.body.generationConfig.thinkingConfig, { thinkingLevel: "low" });
+  const maxEffort = await ask(textChunks(), context, { reasoning: "max" });
+  assert.deepEqual(maxEffort.captured.body.generationConfig.thinkingConfig, { thinkingLevel: "xhigh", includeThoughts: true });
 });
 
 test("thought and text signatures survive streaming and replay to the same model", async () => {

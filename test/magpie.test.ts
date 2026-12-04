@@ -13,18 +13,26 @@ import { frame, textEvents, end, type WireEvent } from "./wire.ts";
 const source = process.env.MAGPIE_SOURCE_DIR;
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
-test("Magpie's actual Bun host: discovery, account keys, Anthropic SSE/JSON, thinking, tools and HTTP errors", { skip: !source, timeout: 60000 }, async () => {
+test("Magpie's actual Bun host: Bedrock and Vertex routing, account keys, signed tools and HTTP errors", { skip: !source, timeout: 60000 }, async () => {
   const temp = mkdtempSync(join(tmpdir(), "magpie-portkey-host-"));
   let events = textEvents();
   let status = 200;
-  const requests: Array<{ headers: any; body: any }> = [];
+  const requests: Array<{ url?: string; headers: any; body: any }> = [];
   const upstream = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
-    requests.push({ headers: req.headers, body: JSON.parse(Buffer.concat(chunks).toString()) });
+    const body = JSON.parse(Buffer.concat(chunks).toString());
+    requests.push({ url: req.url, headers: req.headers, body });
     if (status !== 200) {
       res.writeHead(status, { "content-type": "application/json", "retry-after": "7" });
       res.end(JSON.stringify({ type: "throttlingException", message: "Slow down" }));
+    } else if (req.url?.includes(":streamGenerateContent")) {
+      const followUp = body.contents.some((turn: any) => turn.parts.some((part: any) => part.functionResponse));
+      const parts = followUp
+        ? [{ text: "Found 42" }]
+        : [{ functionCall: { name: "lookup", args: { q: "value" } }, thoughtSignature: "Y2FsbA==" }];
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(`data: ${JSON.stringify({ candidates: [{ content: { role: "model", parts }, finishReason: "STOP" }] })}\r\n\r\n`);
     } else {
       res.writeHead(200, { "content-type": "application/vnd.amazon.eventstream" });
       res.end(Buffer.concat(events.map(frame)));
@@ -34,7 +42,11 @@ test("Magpie's actual Bun host: discovery, account keys, Anthropic SSE/JSON, thi
   await once(upstream, "listening");
   const port = (upstream.address() as { port: number }).port;
   writeFileSync(join(temp, "config.json"), JSON.stringify({
-    baseUrl: `http://127.0.0.1:${port}/v1`, apiKeyEnv: "PORTKEY_TEST_UNSET_KEY", provider: "@aws-test", headers: {},
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    apiKeyEnv: "PORTKEY_TEST_UNSET_KEY",
+    provider: "@aws-test",
+    headers: { "x-portkey-debug": "false" },
+    vertex: { project: "test-project", location: "global" },
   }));
   writeFileSync(join(temp, "auth.json"), "{}");
   const child = spawn(process.env.BUN_BIN ?? "bun", [join(source!, "internal/plugin/host.js")], {
@@ -75,7 +87,7 @@ test("Magpie's actual Bun host: discovery, account keys, Anthropic SSE/JSON, thi
   const model = "us.anthropic.claude-opus-4-8";
   async function ask(body: Record<string, unknown> = {}, account?: string) {
     const response = await rpc("fetch", {
-      provider: "portkey-aws", model, account, npm: "@ai-sdk/anthropic", url: "http://pi.magpie/v1/messages", method: "POST",
+      provider: "portkey-aws", model: body.model ?? model, account, npm: "@ai-sdk/anthropic", url: "http://pi.magpie/v1/messages", method: "POST",
       headers: { "content-type": "application/json" },
       body: Buffer.from(JSON.stringify({ model, max_tokens: 1000, system: "System prompt", messages: [{ role: "user", content: "Hi" }], stream: true, ...body })).toString("base64"),
     });
@@ -88,7 +100,8 @@ test("Magpie's actual Bun host: discovery, account keys, Anthropic SSE/JSON, thi
     assert.equal(init.result.plugins[0].error, undefined, init.result.plugins[0].error ?? stderr);
     assert.deepEqual(init.result.plugins[0].provides, ["portkey-aws"]);
     const { result: providers } = await rpc("providers");
-    assert.equal(providers[0].models.length, 6);
+    const catalog: Array<{ id: string }> = JSON.parse(readFileSync(join(root, "models.json"), "utf8"));
+    assert.deepEqual(providers[0].models.map((entry: { id: string }) => entry.id).sort(), catalog.map((entry) => entry.id).sort());
     assert.ok(providers[0].models.find((m: any) => m.id === model).variants.includes("max"));
     const login = await rpc("apiKey", { provider: "portkey-aws", method: 0, key: "first-test-key" });
     assert.equal(login.result.ok, true);
@@ -131,6 +144,31 @@ test("Magpie's actual Bun host: discovery, account keys, Anthropic SSE/JSON, thi
     const secondAnswer = await ask({}, second.result.account);
     assert.equal(secondAnswer.head.status, 200, secondAnswer.data);
     assert.equal(requests.at(-1)!.headers["x-portkey-api-key"], "second-test-key");
+
+    const neon = "@dsvertex/gemini-4-neon";
+    const neonTools = [{ name: "lookup", description: "Look up", input_schema: { type: "object", properties: { q: { type: "string" } } } }];
+    const neonCall = await ask({ model: neon, tools: neonTools }, second.result.account);
+    assert.equal(neonCall.head.status, 200, neonCall.data);
+    const neonRequest = requests.at(-1)!;
+    assert.equal(neonRequest.url, "/v1/v1beta1/projects/test-project/locations/global/publishers/google/models/gemini-4-neon:streamGenerateContent?alt=sse");
+    assert.equal(neonRequest.headers["x-portkey-provider"], "@dsvertex");
+    assert.equal(neonRequest.headers["x-portkey-api-key"], "second-test-key");
+    assert.equal(neonRequest.headers["x-portkey-debug"], "false");
+    assert.equal(neonRequest.headers.authorization, undefined);
+    assert.equal(neonRequest.headers["x-goog-api-key"], undefined);
+    const callId = /"tool_use","id":"([^"]+)"/.exec(neonCall.data)?.[1];
+    assert.ok(callId, neonCall.data);
+    const neonFollowUp = await ask({ model: neon, tools: neonTools, messages: [
+      { role: "user", content: "Hi" },
+      { role: "assistant", content: [{ type: "tool_use", id: callId, name: "lookup", input: { q: "value" } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: callId, content: "42" }] },
+    ] }, second.result.account);
+    assert.equal(neonFollowUp.head.status, 200, neonFollowUp.data);
+    assert.match(neonFollowUp.data, /Found 42/);
+    assert.deepEqual(requests.at(-1)!.body.contents[1].parts[0], {
+      functionCall: { name: "lookup", args: { q: "value" } },
+      thoughtSignature: "Y2FsbA==",
+    });
 
     status = 429;
     const failure = await ask();

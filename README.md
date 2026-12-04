@@ -101,7 +101,7 @@ Credentials belong in Magpie’s sign-in or the environment. The reader rejects 
 
 `models.json` is an editable catalog. Set `PORTKEY_MODELS_PATH` to an absolute file path to keep it outside the package. Entries may be model ID strings or objects with `id`, `name`, `reasoning`, `thinkingLevelMap`, `input`, `contextWindow`, `maxTokens` and `cost`. Prices are USD per million tokens, with separate `input`, `output`, `cacheRead` and `cacheWrite` values.
 
-A model may also set `provider` and `protocol`. The gateway can serve more than one provider, and a model on another route needs its own provider header and wire protocol. `provider` sets `x-portkey-provider` for that model. `protocol` selects `bedrock` (the default) or `vertex-gemini`. A `vertex-gemini` request goes to Vertex’s own `streamGenerateContent` path: thought signatures stay on their part and replay to the same model, and thought summaries are kept when the model sends them.
+A model may also set `provider` and `protocol`. The gateway can serve more than one provider, and a model on another route needs its own provider header and wire protocol. `provider` sets `x-portkey-provider` for that model. `protocol` selects `bedrock` (the default) or `vertex-gemini`. A `vertex-gemini` request goes to Vertex’s native `streamGenerateContent` path. The pi adapter keeps thought signatures on their parts and replays them to the same model. Magpie’s Anthropic bridge carries thinking and tool-call signatures. It drops signatures attached to ordinary text.
 
 ```json
 {
@@ -140,7 +140,7 @@ The Vertex path and signature handling are adapted from [yangwudong/magpie-portk
 ## Features
 
 - Native Bedrock Converse streaming through `@ai-sdk/amazon-bedrock`.
-- Native Vertex `generateContent` streaming through `@ai-sdk/google-vertex` for models with `protocol: vertex-gemini`; thought signatures stay on their part and replay to the same model.
+- Native Vertex streaming through `@ai-sdk/google-vertex` for models with `protocol: vertex-gemini`, with thought summaries and signed tool calls.
 - Text, vision, streamed tool arguments and tool results, including image results and failed tools.
 - Reasoning levels, including `xhigh` and `max` where declared; signed and redacted reasoning survives replay. Thinking streams with `display: summarized`, so the first token arrives while the model reasons instead of after the whole reasoning pass.
 - Two explicit prompt-cache checkpoints: the system prompt and the final conversation message. Bedrock determines cache eligibility and retention.
@@ -182,7 +182,7 @@ git clone --depth 1 https://github.com/yetone/magpie.git /tmp/magpie
 MAGPIE_SOURCE_DIR=/tmp/magpie npm run check
 ```
 
-This starts Magpie’s actual `internal/plugin/host.js` under Bun in a temporary configuration directory. It loads the package through Magpie’s pi bridge, signs in test accounts, and sends Anthropic requests through a local Bedrock fixture server. Without `MAGPIE_SOURCE_DIR`, that integration test is skipped. Live Portkey access is not part of the automated tests.
+This starts Magpie’s `internal/plugin/host.js` under Bun in a temporary configuration directory. It loads the package through Magpie’s pi bridge and signs in test accounts. A local fixture server checks Bedrock and Vertex routing and the replay of a signed Gemini tool call. Set `MAGPIE_SOURCE_DIR` to run the integration test. The automated tests use local fixtures.
 
 `npm pack` creates an installable archive containing the provider, public defaults, catalog and documentation. Dependencies, tests and local overrides are excluded.
 

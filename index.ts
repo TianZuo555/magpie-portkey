@@ -745,7 +745,7 @@ export default function portkeyAwsExtension(pi: ExtensionAPI): void {
   });
 
   const bedrockStream = createPortkeyStream(baseHeaders);
-  const vertexStream = createVertexStream({ baseUrl: config.baseUrl, vertex: config.vertex, headers: baseHeaders });
+  const vertexStream = createVertexStream({ vertex: config.vertex, headers: baseHeaders });
 
   pi.registerProvider(PROVIDER_ID, {
     name: "Portkey Bedrock (Vercel AI SDK)",
