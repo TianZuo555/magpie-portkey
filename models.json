@@ -14,6 +14,60 @@
     }
   },
   {
+    "id": "us.anthropic.claude-fable-5",
+    "name": "us.anthropic.claude-fable-5",
+    "reasoning": true,
+    "thinkingLevelMap": {
+      "xhigh": "xhigh",
+      "max": "max"
+    },
+    "input": ["text", "image"],
+    "contextWindow": 1000000,
+    "maxTokens": 128000,
+    "cost": {
+      "input": 10,
+      "output": 50,
+      "cacheRead": 1,
+      "cacheWrite": 12.5
+    }
+  },
+  {
+    "id": "us.anthropic.claude-fable-5-1",
+    "name": "us.anthropic.claude-fable-5-1",
+    "reasoning": true,
+    "thinkingLevelMap": {
+      "xhigh": "xhigh",
+      "max": "max"
+    },
+    "input": ["text", "image"],
+    "contextWindow": 1000000,
+    "maxTokens": 128000,
+    "cost": {
+      "input": 10,
+      "output": 50,
+      "cacheRead": 0.25,
+      "cacheWrite": 12.5
+    }
+  },
+  {
+    "id": "us.anthropic.claude-fable-5-2",
+    "name": "us.anthropic.claude-fable-5-2",
+    "reasoning": true,
+    "thinkingLevelMap": {
+      "xhigh": "xhigh",
+      "max": "max"
+    },
+    "input": ["text", "image"],
+    "contextWindow": 1000000,
+    "maxTokens": 128000,
+    "cost": {
+      "input": 8,
+      "output": 40,
+      "cacheRead": 0.2,
+      "cacheWrite": 10
+    }
+  },
+  {
     "id": "us.anthropic.claude-opus-4-8",
     "name": "us.anthropic.claude-opus-4-8",
     "reasoning": true,
@@ -101,6 +155,31 @@
       "output": 10,
       "cacheRead": 0.1,
       "cacheWrite": 2.5
+    }
+  },
+  {
+    "id": "@dsvertex/gemini-4-neon",
+    "name": "Gemini 4 Neon (Portkey)",
+    "provider": "@dsvertex",
+    "api": "openai-completions",
+    "reasoning": true,
+    "thinkingLevelMap": {
+      "off": null,
+      "minimal": null,
+      "low": "low",
+      "medium": "medium",
+      "high": "high",
+      "xhigh": "xhigh",
+      "max": null
+    },
+    "input": ["text", "image"],
+    "contextWindow": 1048576,
+    "maxTokens": 65536,
+    "cost": {
+      "input": 3,
+      "output": 15,
+      "cacheRead": 0.15,
+      "cacheWrite": 0
     }
   }
 ]

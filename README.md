@@ -93,26 +93,50 @@ A company gateway needs its own file, for example `~/.config/magpie/portkey.json
 
 Troubleshooting: `Invalid provider passed` means `provider` does not match the gateway. A `403` with `Portkey Error: Forbidden` means the gateway rejected the key, not the URL.
 
-Credentials belong in Magpie’s sign-in or the environment. The reader rejects API keys and secret headers embedded in JSON. Requests send the selected account’s key as both `Authorization: Bearer …` and `x-portkey-api-key`. Restart the plugin after configuration changes.
+Credentials belong in Magpie’s sign-in or the environment. The reader rejects API keys and secret headers embedded in JSON. Bedrock requests send the selected account’s key as both `Authorization: Bearer …` and `x-portkey-api-key`. Models on a compatible API send it as `Authorization: Bearer …` only; the gateway accepts that form. Restart the plugin after configuration changes.
 
 ## Models
 
 `models.json` is an editable catalog. Set `PORTKEY_MODELS_PATH` to an absolute file path to keep it outside the package. Entries may be model ID strings or objects with `id`, `name`, `reasoning`, `thinkingLevelMap`, `input`, `contextWindow`, `maxTokens` and `cost`. Prices are USD per million tokens, with separate `input`, `output`, `cacheRead` and `cacheWrite` values.
+
+A model may also set `provider`, `api` and `baseUrl`. The gateway can serve more than one provider, and a model on another provider needs its own route and wire protocol. `provider` sets `x-portkey-provider` for that model. `api` selects the protocol; the default is the Bedrock transport of this plugin. `baseUrl` replaces the gateway endpoint for that model. Omitted fields use the gateway config.
+
+```json
+{
+  "id": "@dsvertex/gemini-4-neon",
+  "provider": "@dsvertex",
+  "api": "openai-completions",
+  "reasoning": true,
+  "input": ["text", "image"],
+  "contextWindow": 1048576,
+  "maxTokens": 65536,
+  "cost": { "input": 3, "output": 15, "cacheRead": 0.15, "cacheWrite": 0 }
+}
+```
+
+The route header belongs to each model, not to the provider: pi merges provider auth headers over model headers, so a provider-wide route would override the route of a model on another provider.
 
 The included catalog comes from the original pi integration. Availability, limits and prices depend on your AWS account and Portkey route; update the catalog to match them.
 
 | Model id | Context | Max output |
 | --- | ---: | ---: |
 | `us.anthropic.claude-haiku-4-5-20251001-v1:0` | 200,000 | 64,000 |
+| `us.anthropic.claude-fable-5` | 1,000,000 | 128,000 |
+| `us.anthropic.claude-fable-5-1` | 1,000,000 | 128,000 |
+| `us.anthropic.claude-fable-5-2` | 1,000,000 | 128,000 |
 | `us.anthropic.claude-opus-4-8` | 1,000,000 | 64,000 |
 | `us.anthropic.claude-opus-5` | 1,000,000 | 64,000 |
 | `us.anthropic.claude-opus-5-5` | 1,000,000 | 128,000 |
 | `us.anthropic.claude-sonnet-5` | 1,000,000 | 64,000 |
 | `us.anthropic.claude-sonnet-5-5` | 1,000,000 | 128,000 |
+| `@dsvertex/gemini-4-neon` | 1,048,576 | 65,536 |
+
+The gateway lists `@dsvertex/gemini-4-neon` but publishes no limits or price for it. The catalog values come from pi’s `google-vertex` entry: $3 input, $15 output, $0.15 cache read per million tokens. Confirm them with the gateway before you trust a bill. The model runs on the gateway’s `@dsvertex` route through the OpenAI-compatible endpoint.
 
 ## Features
 
 - Native Bedrock Converse streaming through `@ai-sdk/amazon-bedrock`.
+- Models on another gateway route can use an OpenAI-compatible endpoint through pi’s `openai-completions` API.
 - Text, vision, streamed tool arguments and tool results, including image results and failed tools.
 - Reasoning levels, including `xhigh` and `max` where declared; signed and redacted reasoning survives replay. Thinking streams with `display: summarized`, so the first token arrives while the model reasons instead of after the whole reasoning pass.
 - Two explicit prompt-cache checkpoints: the system prompt and the final conversation message. Bedrock determines cache eligibility and retention.

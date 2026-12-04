@@ -53,6 +53,12 @@ const BEDROCK_CACHE_POINT = {
 interface ModelConfig {
   id: string;
   name?: string;
+  // The gateway can serve several providers. A model on another provider names
+  // its own route, wire protocol and endpoint. Omitted fields use the gateway
+  // config, so the Bedrock models stay unchanged.
+  provider?: string;
+  api?: Api;
+  baseUrl?: string;
   reasoning?: boolean;
   thinkingLevelMap?: Model<Api>["thinkingLevelMap"];
   input?: Array<"text" | "image">;
@@ -172,6 +178,17 @@ function providerHeaders(
     ...configuredHeaders,
     "x-portkey-api-key": portkeyApiKey,
   };
+}
+
+// Model headers may use null to suppress a default, but a request header here
+// only needs the values that are set.
+function stringHeaders(headers: Record<string, string | null> | undefined): Record<string, string> {
+  if (!headers) return {};
+  const kept: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (value !== null) kept[key] = value;
+  }
+  return kept;
 }
 
 function convertUserContent(content: string | Array<TextContent | ImageContent>): ModelMessage["content"] {
@@ -474,7 +491,7 @@ function streamPortkeyAws(
         baseURL: model.baseUrl,
         // Portkey requires both Bearer authentication and its own key header.
         apiKey: portkeyApiKey,
-        headers: providerHeaders(portkeyApiKey, configuredHeaders),
+        headers: providerHeaders(portkeyApiKey, { ...configuredHeaders, ...stringHeaders(model.headers) }),
         fetch: async (url, init) => {
           if (options?.onPayload && typeof init?.body === "string") {
             const payload: unknown = JSON.parse(init.body);
@@ -669,30 +686,42 @@ export function createPortkeyStream(configuredHeaders: Record<string, string>) {
 
 export default function portkeyAwsExtension(pi: ExtensionAPI): void {
   const config = readConfig(process.env.PORTKEY_CONFIG_PATH, process.env.PORTKEY_MODELS_PATH);
-  const models = config.models.map((model) => ({
-    id: model.id,
-    name: model.name || `${model.id} (Portkey via AI SDK)`,
-    reasoning: model.reasoning ?? true,
-    thinkingLevelMap: model.thinkingLevelMap,
-    input: model.input ?? (["text", "image"] as Array<"text" | "image">),
-    cost: {
-      input: model.cost?.input ?? 0,
-      output: model.cost?.output ?? 0,
-      cacheRead: model.cost?.cacheRead ?? 0,
-      cacheWrite: model.cost?.cacheWrite ?? 0,
-    },
-    contextWindow: model.contextWindow ?? 200_000,
-    maxTokens: model.maxTokens ?? 64_000,
-    headers: config.headers,
-  }));
+  // The route header is per model. Pi merges provider auth headers over model
+  // headers, so a provider-wide route would override the route of a model that
+  // names another provider.
+  const { "x-portkey-provider": configuredProvider, ...baseHeaders } = config.headers;
+  const models = config.models.map((model) => {
+    const provider = model.provider ?? configuredProvider;
+    return {
+      id: model.id,
+      name: model.name || `${model.id} (Portkey via AI SDK)`,
+      ...(model.api ? { api: model.api } : {}),
+      ...(model.baseUrl ? { baseUrl: model.baseUrl } : {}),
+      reasoning: model.reasoning ?? true,
+      thinkingLevelMap: model.thinkingLevelMap,
+      input: model.input ?? (["text", "image"] as Array<"text" | "image">),
+      cost: {
+        input: model.cost?.input ?? 0,
+        output: model.cost?.output ?? 0,
+        cacheRead: model.cost?.cacheRead ?? 0,
+        cacheWrite: model.cost?.cacheWrite ?? 0,
+      },
+      contextWindow: model.contextWindow ?? 200_000,
+      maxTokens: model.maxTokens ?? 64_000,
+      headers: {
+        ...baseHeaders,
+        ...(provider ? { "x-portkey-provider": provider } : {}),
+      },
+    };
+  });
 
   pi.registerProvider(PROVIDER_ID, {
     name: "Portkey Bedrock (Vercel AI SDK)",
     baseUrl: config.baseUrl,
     apiKey: `$${config.apiKeyEnv}`,
     api: API_ID,
-    headers: config.headers,
+    headers: baseHeaders,
     models,
-    streamSimple: createPortkeyStream(config.headers),
+    streamSimple: createPortkeyStream(baseHeaders),
   });
 }
