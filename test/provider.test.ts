@@ -178,7 +178,7 @@ test("missing key, malformed tool JSON, truncated stream and provider errors fai
 
 test("configuration matches pi's catalog and rejects embedded secrets", () => {
   const config = readConfig();
-  assert.equal(config.models.length, 10);
+  assert.equal(config.models.length, 11);
   assert.equal(config.headers["x-portkey-provider"], config.provider);
   const shipped = readConfig(fileURLToPath(new URL("../config.json", import.meta.url)), fileURLToPath(new URL("../models.json", import.meta.url)));
   assert.equal(shipped.headers["x-portkey-debug"], "false", "the package sends DO NOT TRACK, so Portkey Logs hold no prompt");
@@ -207,7 +207,7 @@ test("configuration matches pi's catalog and rejects embedded secrets", () => {
   let registered: any;
   plugin({ registerProvider: (id: string, options: unknown) => { registered = { id, options }; } } as any);
   assert.equal(registered.id, "portkey-aws");
-  assert.equal(registered.options.models.length, 10);
+  assert.equal(registered.options.models.length, 11);
   assert.equal(registered.options.apiKey, `$${config.apiKeyEnv}`);
   // The route belongs to each model, so a model on another provider keeps its route.
   assert.equal(registered.options.headers["x-portkey-provider"], undefined);

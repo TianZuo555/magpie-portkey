@@ -53,9 +53,9 @@
     ]
   },
   "dependencies": {
-    "@ai-sdk/amazon-bedrock": "5.0.154",
-    "@ai-sdk/google-vertex": "5.0.154",
-    "ai": "7.1.0"
+    "@ai-sdk/amazon-bedrock": "5.0.170",
+    "@ai-sdk/google-vertex": "5.0.171",
+    "ai": "7.1.17"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
